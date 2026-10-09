@@ -71,7 +71,9 @@ export default async function handler(req, res) {
     return res.status(422).json({ ok: false, error: 'NHTSA could not identify this vehicle from the VIN.' });
   }
 
-  let campaigns;
+  let campaigns = [];
+  let recallsAvailable = false;
+  let recallsError = 'unavailable';
   try {
     const url = new URL('https://api.nhtsa.gov/recalls/recallsByVehicle');
     url.searchParams.set('modelYear', String(year));
@@ -80,8 +82,10 @@ export default async function handler(req, res) {
     const payload = await getJson(url, deadline);
     if (!payload || !Array.isArray(payload.results) || !payload.results.every((item) => item && typeof item === 'object')) throw new Error('upstream_shape');
     campaigns = payload.results;
+    recallsAvailable = true;
+    recallsError = null;
   } catch (_) {
-    return res.status(502).json({ ok: false, error: 'Model-year recall data is temporarily unavailable.' });
+    // Keep the decoded vehicle useful while making recall availability explicit.
   }
 
   return res.status(200).json({
@@ -114,6 +118,8 @@ export default async function handler(req, res) {
       fetchedAt: new Date().toISOString(),
       recallsScope: 'model-year',
       recallsVinSpecific: false,
+      recallsAvailable,
+      recallsError,
       recallsQuery: { modelYear: year, make, model },
     },
   });
