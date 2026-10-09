@@ -44,7 +44,8 @@ export function validateVin(vin) {
   }, 0);
   const check = total % 11 === 10 ? 'X' : String(total % 11);
   if (normalized[8] !== check) {
-    return { valid: false, normalized, error: 'The VIN check digit does not match.' };
+    return { valid: true, normalized, error: null,
+      warning: 'The check digit differs from the North American VIN formula. Verify it with the manufacturer.' };
   }
   return { valid: true, normalized, error: null };
 }
@@ -62,6 +63,7 @@ export function normalizeComp(input) {
     price: roundedDollar(price),
     mileage: Math.round(mileage),
     year,
+    trim: typeof input.trim === 'string' ? input.trim.trim().slice(0, 120) : null,
     sourceUrl: typeof input.sourceUrl === 'string' ? input.sourceUrl.trim() : null
   };
 }
