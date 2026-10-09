@@ -127,7 +127,7 @@ function renderComputed() {
     c.comps.forEach((x, i) => {
       const li = document.createElement("li");
       const label = document.createElement("span");
-      label.textContent = formatUSD(x.price) + " · " + Number(x.mileage).toLocaleString() + " miles" + (x.year ? " · " + x.year : "") + (x.trim ? " · " + x.trim : "") + " · buyer-entered";
+      label.textContent = formatUSD(x.price) + " · " + Number(x.mileage).toLocaleString() + " miles" + (x.year ? " · " + x.year : "") + (x.trim ? " · " + x.trim : "") + (x.sourceUrl ? " · " + x.sourceUrl : "") + " · buyer-entered";
       const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Remove"; remove.className = "text-button";
       remove.addEventListener("click", () => { c.comps.splice(i, 1); persist(); renderComputed(); });
       li.append(label, remove); cl.append(li);
@@ -222,7 +222,7 @@ async function decodeVin() {
 function addComp(event) {
   event.preventDefault();
   const c = active();
-  const comp = normalizeComp({ price: value("comp-price"), mileage: value("comp-mileage"), year: value("comp-year"), trim: value("comp-trim") });
+  const comp = normalizeComp({ price: value("comp-price"), mileage: value("comp-mileage"), year: value("comp-year"), trim: value("comp-trim"), sourceUrl: value("comp-source") });
   if (!comp) { status("comp-status", "Enter a positive price and nonnegative mileage.", "error"); return; }
   c.comps.push({ ...comp, id: uid(), provenance: "user-entered", createdAt: now() }); persist(); $("comp-form").reset(); status("comp-status", "Comparable added as buyer-entered evidence.", "success"); renderComputed();
 }
