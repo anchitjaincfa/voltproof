@@ -76,7 +76,7 @@
                 <div class="field"><label for="case-budget">Your budget <span class="label-help">($)</span></label><input id="case-budget" type="number" min="0" step="any" inputmode="decimal" placeholder="30000"></div>
               </div>
             </div>
-            <p class="microcopy"><span aria-hidden="true">ⓘ</span> VIN data identifies a vehicle configuration; confirm trim, battery, title, and condition from original records. A model-year recall lookup cannot establish whether this VIN has an open recall.</p>
+            <p class="microcopy"><span aria-hidden="true">ⓘ</span> VIN data identifies a vehicle configuration; confirm trim, battery, title, and condition from original records. A model-year recall lookup cannot establish whether this VIN has an open recall. <a href="https://www.nhtsa.gov/recalls" target="_blank" rel="noopener noreferrer">Check VIN-specific status at NHTSA</a>.</p>
           </section>
 
           <section id="market" class="work-section section-anchor" aria-labelledby="market-heading">
@@ -87,11 +87,12 @@
                 <div class="field"><label for="comp-price">Listing price <span class="label-help">($)</span></label><input id="comp-price" type="number" min="0" step="any" inputmode="decimal" placeholder="27900" required></div>
                 <div class="field"><label for="comp-mileage">Mileage</label><input id="comp-mileage" type="number" min="0" step="1" inputmode="numeric" placeholder="31000"></div>
                 <div class="field"><label for="comp-year">Model year</label><input id="comp-year" type="number" min="2008" max="2100" step="1" placeholder="2022"></div>
-                <div class="field"><label for="comp-trim">Trim / source</label><input id="comp-trim" type="text" placeholder="SEL · dealer listing"></div>
+                <div class="field"><label for="comp-trim">Trim</label><input id="comp-trim" type="text" placeholder="SEL"></div>
+                <div class="field span-two"><label for="comp-source">Listing URL (optional)</label><input id="comp-source" type="url" inputmode="url" placeholder="https://example.com/listing"></div>
               </div><button class="button button-dark form-action" type="submit">Add comparable <span aria-hidden="true">＋</span></button><div id="comp-status" class="inline-status" role="status" aria-live="polite"></div></form>
               <p class="microcopy in-panel">Compare the same model, trim, battery, condition, title status, and location where possible.</p>
             </div><div class="panel result-panel"><div class="panel-head"><div><span class="panel-icon">◫</span><h3>Price readout</h3></div><span class="panel-tag muted-tag">YOUR INPUTS</span></div><div id="price-output" class="result-content" aria-live="polite"><div class="empty-result"><span>↗</span><strong>A clearer price picture starts here.</strong><p>Add the asking price and a few relevant comparables to see the range.</p></div></div></div></div>
-            <div id="comp-list" class="stack-list" aria-live="polite"></div>
+            <ul id="comp-list" class="stack-list" aria-live="polite"></ul>
           </section>
 
           <section id="battery" class="work-section section-anchor" aria-labelledby="battery-heading">
@@ -110,7 +111,7 @@
 
           <section id="listing" class="work-section section-anchor" aria-labelledby="listing-heading">
             <div class="section-heading"><div><div class="section-kicker">04 / LISTING SCAN</div><h2 id="listing-heading">Read between the lines.</h2><p>Paste a listing description to surface claims worth verifying before you buy.</p></div><div class="section-marker" aria-hidden="true">04</div></div>
-            <div class="panel listing-panel"><div class="panel-head"><div><span class="panel-icon">☷</span><h3>Claim scanner</h3></div><span class="panel-tag">LOCAL TEXT ANALYSIS</span></div><label for="listing-text" class="sr-only">Listing description</label><textarea id="listing-text" rows="7" placeholder="Paste the seller's listing description here. Look for battery, warranty, accident, charging, range, recall, and condition claims…"></textarea><div class="listing-toolbar"><p>Use the findings as questions to ask the seller. A scan does not verify the claim.</p><button id="scan-btn" type="button" class="button button-dark">Scan listing <span aria-hidden="true">↗</span></button></div><div id="scan-results" class="scan-results" aria-live="polite"></div></div>
+            <div class="panel listing-panel"><div class="panel-head"><div><span class="panel-icon">☷</span><h3>Claim scanner</h3></div><span class="panel-tag">LOCAL TEXT ANALYSIS</span></div><label for="listing-text" class="sr-only">Listing description</label><textarea id="listing-text" rows="7" placeholder="Paste the seller's listing description here. Look for battery, warranty, accident, charging, range, recall, and condition claims…"></textarea><div class="listing-toolbar"><p>Use the findings as questions to ask the seller. A scan does not verify the claim.</p><button id="scan-btn" type="button" class="button button-dark">Scan listing <span aria-hidden="true">↗</span></button></div><ul id="scan-results" class="scan-results" aria-live="polite"></ul></div>
           </section>
 
           <section id="evidence" class="work-section section-anchor" aria-labelledby="evidence-heading">
@@ -120,7 +121,7 @@
               <div class="field"><label for="evidence-source">Source</label><input id="evidence-source" type="text" placeholder="Report, seller, inspection…" required></div>
               <div class="field"><label for="evidence-date">Date</label><input id="evidence-date" type="date"></div>
               <div class="field span-two"><label for="evidence-notes">Notes / follow-up</label><textarea id="evidence-notes" rows="3" placeholder="What have you confirmed? What is still uncertain?"></textarea></div>
-            </div><button type="submit" class="button button-dark form-action">Save evidence <span aria-hidden="true">＋</span></button><div id="evidence-status" class="inline-status" role="status" aria-live="polite"></div></form></div><div class="panel evidence-list-panel"><div class="panel-head"><div><span class="panel-icon">▤</span><h3>Your evidence</h3></div></div><div id="evidence-list" class="evidence-list" aria-live="polite"><div class="empty-result"><span>▤</span><strong>No sources recorded yet.</strong><p>Add a listing, report, or inspection finding to build your case.</p></div></div></div></div>
+            </div><button type="submit" class="button button-dark form-action">Save evidence <span aria-hidden="true">＋</span></button><div id="evidence-status" class="inline-status" role="status" aria-live="polite"></div></form></div><div class="panel evidence-list-panel"><div class="panel-head"><div><span class="panel-icon">▤</span><h3>Your evidence</h3></div></div><ul id="evidence-list" class="evidence-list" aria-live="polite"></ul></div></div>
           </section>
 
           <section id="closing" class="work-section section-anchor" aria-labelledby="closing-heading">
