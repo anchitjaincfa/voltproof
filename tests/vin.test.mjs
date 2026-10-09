@@ -93,6 +93,8 @@ test('maps vPIC vehicle and model-year recall campaigns with explicit scope', as
     assert.equal(res.body.recalls[0].parkIt, true);
     assert.equal(res.body.source.recallsScope, 'model-year');
     assert.equal(res.body.source.recallsVinSpecific, false);
+    assert.equal(res.body.source.recallsAvailable, true);
+    assert.equal(res.body.source.recallsError, null);
     assert.deepEqual(res.body.source.recallsQuery, { modelYear: 2018, make: 'TESLA', model: 'Model 3' });
     assert.match(res.body.source.fetchedAt, /^\d{4}-\d{2}-\d{2}T/);
     assert.equal(res.headers['Cache-Control'], 'no-store');
@@ -112,7 +114,7 @@ test('maps vPIC vehicle and model-year recall campaigns with explicit scope', as
   }
 });
 
-test('reports upstream failures instead of presenting an empty recall list', async () => {
+test('returns partial success when recalls are unavailable', async () => {
   const prior = globalThis.fetch;
   globalThis.fetch = async (url) => {
     if (String(url).includes('DecodeVinValues')) {
@@ -122,10 +124,14 @@ test('reports upstream failures instead of presenting an empty recall list', asy
   };
   try {
     const res = await request('GET', VIN);
-    assert.equal(res.statusCode, 502);
-    assert.equal(res.body.ok, false);
-    assert.match(res.body.error, /recall data/i);
-    assert.equal(res.body.recalls, undefined);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.vehicle.model, 'Model 3');
+    assert.deepEqual(res.body.recalls, []);
+    assert.equal(res.body.source.recallsAvailable, false);
+    assert.equal(res.body.source.recallsError, 'unavailable');
+    assert.deepEqual(res.body.source.recallsQuery, { modelYear: 2018, make: 'TESLA', model: 'Model 3' });
+    assert.match(res.body.source.fetchedAt, /^\d{4}-\d{2}-\d{2}T/);
   } finally {
     globalThis.fetch = prior;
   }
@@ -160,6 +166,8 @@ test('empty model-year campaigns remain a successful, scoped result', async () =
     assert.deepEqual(res.body.recalls, []);
     assert.equal(res.body.source.recallsScope, 'model-year');
     assert.equal(res.body.source.recallsVinSpecific, false);
+    assert.equal(res.body.source.recallsAvailable, true);
+    assert.equal(res.body.source.recallsError, null);
   } finally {
     globalThis.fetch = prior;
   }
@@ -176,6 +184,24 @@ test('returns JSON 502 if VIN decode fails or has an unusable shape', async () =
       assert.match(res.body.error, /decode/i);
       assert.equal(res.headers['Cache-Control'], 'no-store');
     }
+  } finally {
+    globalThis.fetch = prior;
+  }
+});
+
+test('a malformed recall payload also preserves the decoded vehicle', async () => {
+  const prior = globalThis.fetch;
+  globalThis.fetch = async (url) => String(url).includes('DecodeVinValues')
+    ? json({ Results: [{ ErrorCode: '0', ModelYear: '2018', Make: 'TESLA', Model: 'Model 3' }] })
+    : json({ results: [null] });
+  try {
+    const res = await request('GET', VIN);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.ok, true);
+    assert.equal(res.body.vehicle.year, 2018);
+    assert.deepEqual(res.body.recalls, []);
+    assert.equal(res.body.source.recallsAvailable, false);
+    assert.equal(res.body.source.recallsError, 'unavailable');
   } finally {
     globalThis.fetch = prior;
   }
