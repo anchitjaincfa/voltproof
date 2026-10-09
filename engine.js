@@ -52,19 +52,26 @@ export function validateVin(vin) {
 
 export function normalizeComp(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const price = finiteNumber(input.price ?? input.askingPrice);
-  const mileage = finiteNumber(input.mileage ?? input.miles, 'miles');
-  if (price === null || mileage === null || price <= 0 || mileage < 0 ||
+  const price = finiteNumber(input.price) ?? finiteNumber(input.askingPrice);
+  const mileage = finiteNumber(input.mileage, 'miles') ?? finiteNumber(input.miles, 'miles');
+  if (price === null || mileage === null || roundedDollar(price) < 1 || mileage < 0 ||
       price > 1000000 || mileage > 1000000) return null;
   const yearNumber = finiteNumber(input.year);
   const year = yearNumber !== null && Number.isInteger(yearNumber) &&
     yearNumber >= 1980 && yearNumber <= 2100 ? yearNumber : null;
+  let sourceUrl = null;
+  if (typeof input.sourceUrl === 'string') {
+    try {
+      const parsed = new URL(input.sourceUrl.trim());
+      if (parsed.protocol === 'https:') sourceUrl = parsed.href;
+    } catch { /* An invalid URL is not a source. */ }
+  }
   return {
     price: roundedDollar(price),
     mileage: Math.round(mileage),
     year,
     trim: typeof input.trim === 'string' ? input.trim.trim().slice(0, 120) : null,
-    sourceUrl: typeof input.sourceUrl === 'string' ? input.sourceUrl.trim() : null
+    sourceUrl
   };
 }
 
@@ -122,16 +129,18 @@ export function scanListing(text) {
   if (typeof text !== 'string' || !text.trim()) return [];
   const body = text.slice(0, 50000);
   return LISTING_FLAGS.flatMap(flag => {
-    const match = flag.pattern.exec(body);
-    if (!match) return [];
-    const preceding = body.slice(Math.max(0, match.index - 18), match.index);
-    if (/\b(?:no|not|never|without|free\s+of)\s*$/i.test(preceding) &&
-        flag.id !== 'missing-battery-report') return [];
-    return [{
-      id: flag.id,
-      snippet: snippetAround(body, match.index, match[0].length),
-      explanation: flag.explanation
-    }];
+    const pattern = new RegExp(flag.pattern.source, 'gi');
+    for (const match of body.matchAll(pattern)) {
+      const preceding = body.slice(Math.max(0, match.index - 18), match.index);
+      if (/\b(?:no|not|never|without|free\s+of)\s*$/i.test(preceding) &&
+          flag.id !== 'missing-battery-report') continue;
+      return [{
+        id: flag.id,
+        snippet: snippetAround(body, match.index, match[0].length),
+        explanation: flag.explanation
+      }];
+    }
+    return [];
   });
 }
 
@@ -150,10 +159,11 @@ export function offerLadder(guidance, askingPrice) {
       guidance.low > guidance.median || guidance.median > guidance.high) {
     return ineligible('Add three valid comparable listings for price guidance.');
   }
-  const walkAway = Math.min(Math.floor(asking), Math.round(guidance.high));
+  const walkAway = Math.min(Math.floor(asking), Math.round(guidance.median));
   if (walkAway < 3) return ineligible('The asking price is too low for an offer ladder.');
-  const target = Math.max(2, Math.min(walkAway - 1, Math.round(guidance.median * 0.97)));
-  const open = Math.max(1, Math.min(target - 1, Math.round(guidance.low * 0.94)));
+  const target = Math.max(2, Math.min(walkAway - 1, Math.round(walkAway * 0.97)));
+  const open = Math.max(1, Math.min(target - 1, Math.round(target * 0.94),
+    Math.round(guidance.low * 0.94)));
   return { eligible: true, open, target, walkAway, reason: null };
 }
 
