@@ -180,9 +180,9 @@ function saveFields() {
     "case-budget": (c, v) => { c.budget = v; },
     "case-ask": (c, v) => { c.askingPrice = v; },
     "case-mileage": (c, v) => { c.vehicle.mileage = v; },
-    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; c.recallAvailable = false; c.recallAvailable = false; c.recallAvailable = false; },
-    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
-    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
+    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
+    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
+    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
     "battery-state": (c, v) => { c.battery.state = ["unknown", "seller-claimed", "report-attached"].includes(v) ? v : "unknown"; },
     "battery-soh": (c, v) => { c.battery.soh = v; },
     "battery-source": (c, v) => { c.battery.source = v.slice(0, 200); },
@@ -192,7 +192,7 @@ function saveFields() {
     "inspection-notes": (c, v) => { c.inspectionNotes = v.slice(0, 5000); }
   };
   for (const [id, fn] of Object.entries(fields)) bindField(id, fn);
-  bindField("vin-input", (c, v) => { c.vehicle.vin = v.trim().toUpperCase().slice(0, 17); c.recalls = []; c.recallStatus = ""; });
+  bindField("vin-input", (c, v) => { c.vehicle.vin = v.trim().toUpperCase().slice(0, 17); c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; });
   for (const k of ["title", "inspection", "odometer", "insurance", "fees"]) {
     const el = $("closing-" + k); if (!el) continue;
     el.addEventListener("change", () => { active().closing[k] = el.checked; persist(); renderComputed(); });
