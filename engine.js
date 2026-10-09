@@ -29,6 +29,8 @@ function quantile(sorted, fraction) {
   return sorted[lower] + (sorted[upper] - sorted[lower]) * (position - lower);
 }
 
+// valid means 17-character VIN syntax is usable; check digit mismatches are warnings
+// because the North American check digit rule is not universal.
 export function validateVin(vin) {
   const normalized = typeof vin === 'string' ? vin.trim().toUpperCase() : '';
   if (!normalized) return { valid: false, normalized, error: 'Enter a VIN.' };
