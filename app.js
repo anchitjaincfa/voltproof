@@ -8,7 +8,7 @@ const numeric = (v) => { const n = Number(String(v == null ? "" : v).replace(/[$
 const uid = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : "vp-" + Date.now() + "-" + Math.random().toString(36).slice(2));
 const blank = () => ({
   id: uid(), title: "New EV case", budget: "", askingPrice: "", vehicle: { vin: "", year: "", make: "", model: "", trim: "", mileage: "" },
-  vehicleSource: "user-entered", vehicleFetchedAt: "", recalls: [], recallStatus: "",
+  vehicleSource: "user-entered", vehicleFetchedAt: "", recalls: [], recallStatus: "", recallAvailable: false,
   comps: [], battery: { state: "unknown", soh: "", source: "", date: "", notes: "" },
   listingText: "", evidence: [], inspectionNotes: "",
   closing: { title: false, inspection: false, odometer: false, insurance: false, fees: false },
@@ -35,6 +35,7 @@ function normalizeCase(input) {
       component: String(r.component ?? "").slice(0, 200), summary: String(r.summary ?? "").slice(0, 1000)
     })) : [],
     recallStatus: String(input.recallStatus ?? "").slice(0, 300),
+    recallAvailable: input.recallAvailable === true,
     comps: Array.isArray(input.comps) ? input.comps.slice(0, 1000).map(normalizeComp).filter(Boolean).map(x => ({ ...x, provenance: "user-entered" })) : [],
     battery: {
       state: ["unknown", "seller-claimed", "report-attached"].includes(input.battery?.state) ? input.battery.state : "unknown",
@@ -179,7 +180,7 @@ function saveFields() {
     "case-budget": (c, v) => { c.budget = v; },
     "case-ask": (c, v) => { c.askingPrice = v; },
     "case-mileage": (c, v) => { c.vehicle.mileage = v; },
-    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
+    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; c.recallAvailable = false; c.recallAvailable = false; c.recallAvailable = false; },
     "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
     "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
     "battery-state": (c, v) => { c.battery.state = ["unknown", "seller-claimed", "report-attached"].includes(v) ? v : "unknown"; },
@@ -214,8 +215,9 @@ async function decodeVin() {
     c.vehicle.vin = checked.normalized;
     c.vehicleSource = "nhtsa"; c.vehicleFetchedAt = data.source && data.source.fetchedAt || now();
     c.recalls = Array.isArray(data.recalls) ? data.recalls : [];
-    c.recallStatus = "Campaigns for " + [c.vehicle.year, c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ") + "; open status for this VIN is not confirmed.";
-    status("vin-status", "Vehicle decoded from NHTSA. Model-year campaign data is shown below.", "success");
+    c.recallAvailable = data.source && data.source.recallsAvailable === true;
+    c.recallStatus = c.recallAvailable ? "Campaigns for " + [c.vehicle.year, c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ") + "; open status for this VIN is not confirmed." : "Model-year recall data is unavailable. Open status for this VIN is not confirmed.";
+    status("vin-status", c.recallAvailable ? "Vehicle decoded from NHTSA. Model-year campaign data is shown below." : "Vehicle decoded from NHTSA. Recall campaigns are temporarily unavailable.", "success");
     persist(); populate();
   } catch (e) {
     status("vin-status", e.status === 422 ? e.message + " You can enter vehicle details manually." : "Decode unavailable. You can enter vehicle details manually and keep working.", "error");
@@ -277,7 +279,7 @@ function printBrief() {
       "Battery: " + c.battery.state + (c.battery.soh ? ", reported SOH " + c.battery.soh + "%" : ""),
       "Battery source: " + (c.battery.source || "not recorded"),
       "Inspection focus: battery report and method, charging behavior, thermal system, tires, brakes, underbody and recall status.",
-      "Model-year recall campaigns: " + (c.recallStatus ? c.recalls.length + " (VIN open status not confirmed)" : "not checked"),
+      "Model-year recall campaigns: " + (c.recallAvailable ? c.recalls.length + " (VIN open status not confirmed)" : c.recallStatus ? "unavailable" : "not checked"),
       "Inspection notes: " + (c.inspectionNotes || "none"),
       "Closing checks: " + (Object.entries(c.closing).filter(([,v]) => v).map(([k]) => k).join(", ") || "none recorded"),
       "Informational tool only. Not an appraisal, dealer verification, legal advice or an inspection."
