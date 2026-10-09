@@ -8,7 +8,9 @@ test('VIN normalization and check digit', () => {
   assert.deepEqual(validateVin(' 1hgcm82633a004352 '), {
     valid: true, normalized: '1HGCM82633A004352', error: null
   });
-  assert.equal(validateVin('1HGCM82633A004353').valid, false);
+  const unusual = validateVin('1HGCM82633A004353');
+  assert.equal(unusual.valid, true);
+  assert.match(unusual.warning, /check digit/i);
   assert.match(validateVin('1HGCM82633A00435I').error, /cannot contain/);
   assert.match(validateVin('short').error, /17 characters/);
   assert.equal(validateVin(null).valid, false);
@@ -17,9 +19,9 @@ test('VIN normalization and check digit', () => {
 test('comparable normalization rejects corrupt values', () => {
   assert.deepEqual(normalizeComp({
     askingPrice: '$21,500', miles: '32,100 mi', year: '2022',
-    sourceUrl: ' https://example.com/car '
+    sourceUrl: ' https://example.com/car ', trim: '  Long Range '
   }), {
-    price: 21500, mileage: 32100, year: 2022,
+    price: 21500, mileage: 32100, year: 2022, trim: 'Long Range',
     sourceUrl: 'https://example.com/car'
   });
   assert.equal(normalizeComp({ price: '-200', mileage: 1000 }), null);
