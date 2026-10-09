@@ -1,0 +1,259 @@
+import { validateVin, normalizeComp, priceGuidance, scanListing, offerLadder, formatUSD } from "./engine.js";
+
+const STORE_KEY = "voltproof.cases.v1";
+const VERSION = 1;
+const $ = (id) => document.getElementById(id);
+const now = () => new Date().toISOString();
+const uid = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : "vp-" + Date.now() + "-" + Math.random().toString(36).slice(2));
+const blank = () => ({
+  id: uid(), title: "New EV case", budget: "", askingPrice: "", vehicle: { vin: "", year: "", make: "", model: "", trim: "", mileage: "" },
+  vehicleSource: "user-entered", vehicleFetchedAt: "", recalls: [], recallStatus: "",
+  comps: [], battery: { state: "unknown", soh: "", source: "", date: "", notes: "" },
+  listingText: "", evidence: [], inspectionNotes: "",
+  closing: { title: false, inspection: false, odometer: false, insurance: false, fees: false },
+  createdAt: now(), updatedAt: now(), provenance: "user-entered"
+});
+let store = { version: VERSION, activeId: null, cases: [] };
+let saveFailed = false;
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.version === VERSION && Array.isArray(parsed.cases)) store = parsed;
+    }
+  } catch (_) { saveFailed = true; }
+  if (!store.cases.length) { const c = blank(); store.cases.push(c); store.activeId = c.id; persist(); }
+  if (!store.cases.some((c) => c.id === store.activeId)) store.activeId = store.cases[0].id;
+}
+function active() { return store.cases.find((c) => c.id === store.activeId); }
+function persist() {
+  const c = active(); if (c) c.updatedAt = now();
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); saveFailed = false; }
+  catch (_) { saveFailed = true; }
+  const notice = $("storage-status");
+  if (notice) notice.textContent = saveFailed ? "Browser storage is unavailable. Export your case now to keep it." : "Cases are saved only in this browser. Export a copy before clearing site data.";
+}
+function value(id) { return $(id) ? $(id).value : ""; }
+function setValue(id, v) { if ($(id)) $(id).value = v == null ? "" : String(v); }
+function setText(id, v) { if ($(id)) $(id).textContent = v; }
+function status(id, message, kind) {
+  const el = $(id); if (!el) return;
+  el.textContent = message; el.dataset.state = kind || "info";
+}
+function renderCases() {
+  const box = $("case-list"); if (!box) return;
+  box.replaceChildren();
+  for (const c of store.cases) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "case-switch" + (c.id === store.activeId ? " active" : "");
+    b.textContent = c.title || "Untitled case";
+    b.setAttribute("aria-current", c.id === store.activeId ? "page" : "false");
+    b.addEventListener("click", () => { store.activeId = c.id; persist(); populate(); });
+    box.append(b);
+  }
+}
+function populate() {
+  const c = active(); if (!c) return;
+  setValue("case-title", c.title); setValue("case-budget", c.budget); setValue("case-ask", c.askingPrice);
+  setValue("case-mileage", c.vehicle.mileage); setValue("case-year", c.vehicle.year);
+  setValue("case-make", c.vehicle.make); setValue("case-model", c.vehicle.model); setValue("vin-input", c.vehicle.vin);
+  setValue("battery-state", c.battery.state); setValue("battery-soh", c.battery.soh);
+  setValue("battery-source", c.battery.source); setValue("battery-date", c.battery.date);
+  setValue("battery-notes", c.battery.notes); setValue("listing-text", c.listingText);
+  setValue("inspection-notes", c.inspectionNotes);
+  for (const k of Object.keys(c.closing)) if ($("closing-" + k)) $("closing-" + k).checked = !!c.closing[k];
+  renderCases(); renderComputed();
+}
+function bindField(id, fn) {
+  const el = $(id); if (!el) return;
+  el.addEventListener("change", () => { fn(active(), el.value); persist(); renderComputed(); });
+}
+function addLine(parent, text, className) {
+  const li = document.createElement("li"); li.textContent = text; if (className) li.className = className; parent.append(li);
+}
+function renderComputed() {
+  const c = active(); if (!c) return;
+  const vehicle = [c.vehicle.year, c.vehicle.make, c.vehicle.model, c.vehicle.trim].filter(Boolean).join(" ");
+  setText("vehicle-summary", vehicle ? vehicle + (c.vehicle.vin ? " · VIN " + c.vehicle.vin : "") + " · " + (c.vehicleSource === "nhtsa" ? "NHTSA decode " + c.vehicleFetchedAt : c.vehicleSource) : "Enter a VIN or vehicle details to start.");
+  const cl = $("comp-list");
+  if (cl) {
+    cl.replaceChildren();
+    if (!c.comps.length) addLine(cl, "No buyer-entered comparable listings yet.");
+    c.comps.forEach((x, i) => {
+      const li = document.createElement("li");
+      const label = document.createElement("span");
+      label.textContent = formatUSD(x.price) + " · " + Number(x.mileage).toLocaleString() + " miles" + (x.year ? " · " + x.year : "") + (x.trim ? " · " + x.trim : "") + " · buyer-entered";
+      const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Remove"; remove.className = "text-button";
+      remove.addEventListener("click", () => { c.comps.splice(i, 1); persist(); renderComputed(); });
+      li.append(label, remove); cl.append(li);
+    });
+  }
+  const guidance = priceGuidance(c.comps, Number(c.vehicle.mileage) || 0);
+  if (guidance.eligible) {
+    setText("price-output", "Buyer-entered comps (" + guidance.count + "): middle " + formatUSD(guidance.median) + "; indicative range " + formatUSD(guidance.low) + "–" + formatUSD(guidance.high) + ". Check trim, condition, location and battery evidence before using this range.");
+  } else {
+    setText("price-output", "Add at least three buyer-entered comparable listings to see an indicative range. No market appraisal or live listing feed is connected.");
+  }
+  const ladder = offerLadder(guidance, Number(c.askingPrice));
+  setText("offer-output", ladder.eligible ? "Draft offer ladder from your comps: open " + formatUSD(ladder.open) + " · target " + formatUSD(ladder.target) + " · walk-away " + formatUSD(ladder.walkAway) + ". You decide whether to make any offer; nothing is sent." : "Add three comparable listings and a seller asking price to calculate a draft offer ladder. Nothing is sent.");
+  const flags = scanListing(c.listingText || "");
+  const scan = $("scan-results");
+  if (scan) {
+    scan.replaceChildren();
+    if (!c.listingText.trim()) addLine(scan, "Paste listing text to scan for indicators.");
+    else if (!flags.length) addLine(scan, "No configured indicators found. This does not verify the seller or vehicle.");
+    flags.forEach((f) => addLine(scan, f.explanation + " — “" + f.snippet + "”"));
+  }
+  const ev = $("evidence-list");
+  if (ev) {
+    ev.replaceChildren();
+    if (!c.evidence.length) addLine(ev, "No evidence recorded yet.");
+    c.evidence.forEach((e, i) => {
+      const li = document.createElement("li");
+      const span = document.createElement("span");
+      span.textContent = e.claim + " · " + e.source + " · " + e.date + " · buyer-entered";
+      const remove = document.createElement("button"); remove.type = "button"; remove.textContent = "Remove"; remove.className = "text-button";
+      remove.addEventListener("click", () => { c.evidence.splice(i, 1); persist(); renderComputed(); });
+      li.append(span, remove); ev.append(li);
+    });
+  }
+  const done = Object.values(c.closing).filter(Boolean).length;
+  setText("closing-status", done + " of 5 manual closing checks recorded." + ((c.battery.state === "unknown" || c.battery.state === "seller-claimed") ? " Ask for a battery health report before any deposit." : ""));
+  const rb = $("recall-results");
+  if (rb) {
+    rb.replaceChildren();
+    if (c.recallStatus) addLine(rb, c.recallStatus);
+    c.recalls.slice(0, 8).forEach((r) => addLine(rb, (r.component || "Campaign") + ": " + (r.summary || "See NHTSA for details.")));
+  }
+}
+function saveFields() {
+  const fields = {
+    "case-title": (c, v) => { c.title = v.slice(0, 100); },
+    "case-budget": (c, v) => { c.budget = v; },
+    "case-ask": (c, v) => { c.askingPrice = v; },
+    "case-mileage": (c, v) => { c.vehicle.mileage = v; },
+    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; },
+    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; },
+    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; },
+    "battery-state": (c, v) => { c.battery.state = v === "independently-verified" ? "unknown" : v; },
+    "battery-soh": (c, v) => { c.battery.soh = v; },
+    "battery-source": (c, v) => { c.battery.source = v.slice(0, 200); },
+    "battery-date": (c, v) => { c.battery.date = v; },
+    "battery-notes": (c, v) => { c.battery.notes = v.slice(0, 2000); },
+    "listing-text": (c, v) => { c.listingText = v.slice(0, 10000); },
+    "inspection-notes": (c, v) => { c.inspectionNotes = v.slice(0, 5000); }
+  };
+  for (const [id, fn] of Object.entries(fields)) bindField(id, fn);
+  for (const k of ["title", "inspection", "odometer", "insurance", "fees"]) {
+    const el = $("closing-" + k); if (!el) continue;
+    el.addEventListener("change", () => { active().closing[k] = el.checked; persist(); renderComputed(); });
+  }
+}
+async function decodeVin() {
+  const checked = validateVin(value("vin-input"));
+  if (!checked.valid) { status("vin-status", checked.error || "Enter a valid 17-character VIN.", "error"); return; }
+  const c = active();
+  status("vin-status", "Looking up NHTSA vehicle data…", "loading");
+  const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 9000);
+  try {
+    const response = await fetch("/api/vin?vin=" + encodeURIComponent(checked.normalized), { signal: controller.signal });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "NHTSA lookup unavailable");
+    c.vehicle = { ...c.vehicle, ...data.vehicle, vin: checked.normalized };
+    c.vehicleSource = "nhtsa"; c.vehicleFetchedAt = data.source && data.source.fetchedAt || now();
+    c.recalls = Array.isArray(data.recalls) ? data.recalls : [];
+    c.recallStatus = "Campaigns for " + [c.vehicle.year, c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ") + "; open status for this VIN is not confirmed.";
+    status("vin-status", "Vehicle decoded from NHTSA. Model-year campaign data is shown below.", "success");
+    persist(); populate();
+  } catch (e) {
+    status("vin-status", "Decode unavailable. You can enter vehicle details manually and keep working.", "error");
+  } finally { clearTimeout(timer); }
+}
+function addComp(event) {
+  event.preventDefault();
+  const c = active();
+  const comp = normalizeComp({ price: value("comp-price"), mileage: value("comp-mileage"), year: value("comp-year"), trim: value("comp-trim") });
+  if (!comp) { status("comp-status", "Enter a positive price and nonnegative mileage.", "error"); return; }
+  comp.id = uid(); comp.provenance = "user-entered"; comp.createdAt = now();
+  c.comps.push(comp); persist(); $("comp-form").reset(); status("comp-status", "Comparable added as buyer-entered evidence.", "success"); renderComputed();
+}
+function addEvidence(event) {
+  event.preventDefault();
+  const c = active(); const claim = value("evidence-claim").trim(); const source = value("evidence-source").trim();
+  if (!claim || !source) { status("evidence-status", "Add both a claim and its source.", "error"); return; }
+  c.evidence.push({ id: uid(), claim: claim.slice(0, 500), source: source.slice(0, 300), date: value("evidence-date") || new Date().toISOString().slice(0,10), notes: value("evidence-notes").slice(0, 2000), provenance: "user-entered" });
+  persist(); $("evidence-form").reset(); status("evidence-status", "Evidence note added.", "success"); renderComputed();
+}
+function exportCases() {
+  const blob = new Blob([JSON.stringify(store, null, 2)], { type: "application/json" });
+  const link = document.createElement("a"); link.href = URL.createObjectURL(blob);
+  link.download = "voltproof-cases-" + new Date().toISOString().slice(0,10) + ".json";
+  link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+function validImport(obj) {
+  if (!obj || obj.version !== VERSION || !Array.isArray(obj.cases) || obj.cases.length > 100) return false;
+  return obj.cases.every((c) => c && typeof c.id === "string" && c.id.length < 100 && typeof c.title === "string" && c.title.length < 101 && c.vehicle && typeof c.vehicle === "object" && Array.isArray(c.comps) && c.comps.length < 1000 && Array.isArray(c.evidence) && c.evidence.length < 1000 && c.battery && typeof c.battery === "object" && c.closing && typeof c.closing === "object");
+}
+async function importCases(event) {
+  const file = event.target.files && event.target.files[0]; if (!file) return;
+  if (file.size > 2 * 1024 * 1024) { status("import-status", "Import exceeds the 2 MB limit.", "error"); return; }
+  try {
+    const parsed = JSON.parse(await file.text());
+    if (!validImport(parsed)) throw new Error("Invalid or unsupported case export.");
+    const seen = new Set(store.cases.map((c) => c.id));
+    const incoming = parsed.cases.map((c) => {
+      const copy = structuredClone(c); if (seen.has(copy.id)) copy.id = uid(); seen.add(copy.id); return copy;
+    });
+    store.cases.push(...incoming); store.activeId = incoming[0] ? incoming[0].id : store.activeId;
+    persist(); populate(); status("import-status", incoming.length + " case(s) imported.", "success");
+  } catch (_) { status("import-status", "Import rejected. No cases were added.", "error"); }
+  event.target.value = "";
+}
+function printBrief() {
+  const c = active(); if (!c) return;
+  const guide = priceGuidance(c.comps, Number(c.vehicle.mileage) || 0);
+  const el = $("print-brief");
+  if (el) {
+    const lines = [
+      "VOLTProof · EV inspection brief",
+      c.title,
+      [c.vehicle.year, c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ") + (c.vehicle.vin ? " · VIN " + c.vehicle.vin : ""),
+      "As of " + new Date().toLocaleString(),
+      "Vehicle details source: " + c.vehicleSource,
+      "Asking price: " + (Number(c.askingPrice) ? formatUSD(Number(c.askingPrice)) : "not entered"),
+      "Comparison range: " + (guide.eligible ? formatUSD(guide.low) + "–" + formatUSD(guide.high) + " (buyer-entered listings)" : "insufficient buyer-entered comps"),
+      "Battery: " + c.battery.state + (c.battery.soh ? ", reported SOH " + c.battery.soh + "%" : ""),
+      "Battery source: " + (c.battery.source || "not recorded"),
+      "Inspection focus: battery report and method, charging behavior, thermal system, tires, brakes, underbody and recall status.",
+      "Model-year recall campaigns: " + c.recalls.length + " (VIN open status not confirmed)",
+      "Inspection notes: " + (c.inspectionNotes || "none"),
+      "Closing checks: " + Object.entries(c.closing).filter(([,v]) => v).map(([k]) => k).join(", "),
+      "Informational tool only. Not an appraisal, dealer verification, legal advice or an inspection."
+    ];
+    el.textContent = lines.join("\n\n");
+  }
+  window.print();
+}
+function init() {
+  load(); saveFields(); populate();
+  if ($("new-case")) $("new-case").addEventListener("click", () => { const c = blank(); store.cases.push(c); store.activeId = c.id; persist(); populate(); });
+  if ($("demo-load")) $("demo-load").addEventListener("click", () => {
+    const c = blank(); c.title = "Sample · 2022 Bolt EV"; c.vehicle = { vin: "", year: 2022, make: "Chevrolet", model: "Bolt EV", trim: "2LT", mileage: 34000 };
+    c.vehicleSource = "synthetic example"; c.askingPrice = 17450; c.listingText = "2022 Bolt EV 2LT, 34k miles. Seller says battery is fine. Sold as-is.";
+    c.inspectionNotes = "Ask for a dated high-voltage battery state-of-health report and verify recall status by VIN.";
+    c.provenance = "synthetic"; store.cases.push(c); store.activeId = c.id; persist(); populate();
+  });
+  if ($("vin-decode")) $("vin-decode").addEventListener("click", decodeVin);
+  if ($("comp-form")) $("comp-form").addEventListener("submit", addComp);
+  if ($("evidence-form")) $("evidence-form").addEventListener("submit", addEvidence);
+  if ($("scan-btn")) $("scan-btn").addEventListener("click", () => { active().listingText = value("listing-text"); persist(); renderComputed(); });
+  if ($("export-btn")) $("export-btn").addEventListener("click", exportCases);
+  if ($("import-input")) $("import-input").addEventListener("change", importCases);
+  if ($("print-btn")) $("print-btn").addEventListener("click", printBrief);
+  if ($("clear-btn")) $("clear-btn").addEventListener("click", () => {
+    if (!confirm("Delete every VoltProof case saved in this browser? Export first if you need a copy.")) return;
+    const c = blank(); store = { version: VERSION, activeId: c.id, cases: [c] }; persist(); populate();
+  });
+}
+init();
