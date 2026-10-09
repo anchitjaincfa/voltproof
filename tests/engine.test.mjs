@@ -27,6 +27,9 @@ test('comparable normalization rejects corrupt values', () => {
   assert.equal(normalizeComp({ price: '-200', mileage: 1000 }), null);
   assert.equal(normalizeComp({ price: 20000, mileage: 'unknown' }), null);
   assert.equal(normalizeComp({ price: Infinity, mileage: 1000 }), null);
+  assert.equal(normalizeComp({ price: 0.4, mileage: 1000 }), null);
+  assert.equal(normalizeComp({ price: 'TBD', askingPrice: 15000, mileage: 'n/a', miles: 20000 }).price, 15000);
+  assert.equal(normalizeComp({ price: 15000, mileage: 20000, sourceUrl: 'javascript:alert(1)' }).sourceUrl, null);
 });
 
 test('guidance requires three valid comps and adjusts for mileage', () => {
@@ -56,6 +59,9 @@ test('listing scan returns evidence and avoids simple negated title claim', () =
   ]);
   assert.ok(flags.every(flag => flag.snippet && flag.explanation));
   assert.deepEqual(scanListing(null), []);
+  assert.ok(scanListing('No salvage title. Prior salvage title was repaired.')
+    .some(flag => flag.id === 'salvage-title'));
+  assert.deepEqual(scanListing('No salvage title.'), []);
 });
 
 test('offer ladder stays ordered and under asking price', () => {
@@ -69,6 +75,7 @@ test('offer ladder stays ordered and under asking price', () => {
   assert.ok(ladder.open < ladder.target);
   assert.ok(ladder.target < ladder.walkAway);
   assert.ok(ladder.walkAway <= 23000);
+  assert.ok(ladder.walkAway <= guidance.median);
   const cheap = offerLadder(guidance, 1000);
   assert.ok(cheap.open < cheap.target && cheap.target < cheap.walkAway);
   assert.ok(cheap.walkAway <= 1000);
