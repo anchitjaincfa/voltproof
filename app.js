@@ -55,9 +55,12 @@ function normalizeCase(input) {
 }
 let store = { version: VERSION, activeId: null, cases: [] };
 let saveFailed = false;
+let lastSavedRaw = null;
+let externalChange = false;
 function load() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
+    lastSavedRaw = raw;
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && parsed.version === VERSION && Array.isArray(parsed.cases) && parsed.cases.length <= 100) {
@@ -74,10 +77,16 @@ function load() {
 function active() { return store.cases.find((c) => c.id === store.activeId); }
 function persist() {
   const c = active(); if (c) c.updatedAt = now();
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); saveFailed = false; }
-  catch (_) { saveFailed = true; }
+  try {
+    if (externalChange || localStorage.getItem(STORE_KEY) !== lastSavedRaw) {
+      externalChange = true; saveFailed = true;
+    } else {
+      const serialized = JSON.stringify(store);
+      localStorage.setItem(STORE_KEY, serialized); lastSavedRaw = serialized; saveFailed = false;
+    }
+  } catch (_) { saveFailed = true; }
   const notice = $("storage-status");
-  if (notice) notice.textContent = saveFailed ? "Browser storage is unavailable. Export your case now to keep it." : "Case data is stored in this browser, unencrypted. Only a VIN you look up is sent to our server and NHTSA. Export before clearing site data.";
+  if (notice) notice.textContent = externalChange ? "Another tab changed these cases. Export this tab before reloading; new edits here cannot overwrite that tab." : saveFailed ? "Browser storage is unavailable. Export your case now to keep it." : "Case data is stored in this browser, unencrypted. Only a VIN you look up is sent to our server and NHTSA. Export before clearing site data.";
 }
 function value(id) { return $(id) ? $(id).value : ""; }
 function setValue(id, v) { if ($(id)) $(id).value = v == null ? "" : String(v); }
@@ -140,10 +149,10 @@ function renderComputed() {
   if (guidance.eligible) {
     setText("price-output", "Buyer-entered comps (" + guidance.count + "): middle " + formatUSD(guidance.median) + "; indicative range " + formatUSD(guidance.low) + "–" + formatUSD(guidance.high) + ". Check trim, condition, location and battery evidence before using this range." + budgetNote);
   } else {
-    setText("price-output", "Add at least three buyer-entered comparable listings to see an indicative range. No market appraisal or live listing feed is connected." + budgetNote);
+    setText("price-output", (guidance.reason || "Add valid comparable listings.") + " No market appraisal or live listing feed is connected." + budgetNote);
   }
   const ladder = offerLadder(guidance, numeric(c.askingPrice));
-  setText("offer-output", ladder.eligible ? "Draft offer ladder from your comps: open " + formatUSD(ladder.open) + " · target " + formatUSD(ladder.target) + " · walk-away " + formatUSD(ladder.walkAway) + ". You decide whether to make any offer; nothing is sent." : "Add three comparable listings and a seller asking price to calculate a draft offer ladder. Nothing is sent.");
+  setText("offer-output", ladder.eligible ? "Draft offer ladder from your comps: open " + formatUSD(ladder.open) + " · target " + formatUSD(ladder.target) + " · walk-away " + formatUSD(ladder.walkAway) + ". You decide whether to make any offer; nothing is sent." : (guidance.eligible ? ladder.reason : guidance.reason) + " Nothing is sent.");
   const flags = scanListing(c.listingText || "");
   const scan = $("scan-results");
   if (scan) {
@@ -180,9 +189,9 @@ function saveFields() {
     "case-budget": (c, v) => { c.budget = v; },
     "case-ask": (c, v) => { c.askingPrice = v; },
     "case-mileage": (c, v) => { c.vehicle.mileage = v; },
-    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
-    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
-    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
+    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.vehicleFetchedAt = ""; c.vehicle.trim = ""; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
+    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; c.vehicleFetchedAt = ""; c.vehicle.trim = ""; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
+    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; c.vehicleFetchedAt = ""; c.vehicle.trim = ""; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; },
     "battery-state": (c, v) => { c.battery.state = ["unknown", "seller-claimed", "report-attached"].includes(v) ? v : "unknown"; },
     "battery-soh": (c, v) => { c.battery.soh = v; },
     "battery-source": (c, v) => { c.battery.source = v.slice(0, 200); },
@@ -192,7 +201,7 @@ function saveFields() {
     "inspection-notes": (c, v) => { c.inspectionNotes = v.slice(0, 5000); }
   };
   for (const [id, fn] of Object.entries(fields)) bindField(id, fn);
-  bindField("vin-input", (c, v) => { c.vehicle.vin = v.trim().toUpperCase().slice(0, 17); c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; });
+  bindField("vin-input", (c, v) => { const vin = v.trim().toUpperCase().slice(0, 17); if (vin !== c.vehicle.vin) { c.vehicleSource = "user-entered"; c.vehicleFetchedAt = ""; c.vehicle.trim = ""; } c.vehicle.vin = vin; c.recalls = []; c.recallStatus = ""; c.recallAvailable = false; });
   for (const k of ["title", "inspection", "odometer", "insurance", "fees"]) {
     const el = $("closing-" + k); if (!el) continue;
     el.addEventListener("change", () => { active().closing[k] = el.checked; persist(); renderComputed(); });
@@ -211,6 +220,7 @@ async function decodeVin() {
     if (!response.ok || !data.ok) { const error = new Error(data.error || "NHTSA lookup unavailable"); error.status = response.status; throw error; }
     if (active().id !== selectedId) return;
     const decoded = data.vehicle || {};
+    c.vehicle.trim = "";
     for (const k of ["year", "make", "model", "trim"]) if (decoded[k] != null && String(decoded[k]).trim()) c.vehicle[k] = String(decoded[k]).slice(0, 80);
     c.vehicle.vin = checked.normalized;
     c.vehicleSource = "nhtsa"; c.vehicleFetchedAt = data.source && data.source.fetchedAt || now();
@@ -290,6 +300,7 @@ function printBrief() {
 }
 function init() {
   load(); saveFields(); populate();
+  window.addEventListener("storage", (event) => { if (event.key === STORE_KEY && event.newValue !== lastSavedRaw) { externalChange = true; const notice = $("storage-status"); if (notice) notice.textContent = "Another tab changed these cases. Export this tab before reloading; new edits here cannot overwrite that tab."; } });
   if ($("new-case")) $("new-case").addEventListener("click", () => { const c = blank(); store.cases.push(c); store.activeId = c.id; persist(); populate(); });
   if ($("demo-load")) $("demo-load").addEventListener("click", () => {
     const c = blank(); c.title = "Sample · 2022 Bolt EV"; c.vehicle = { vin: "", year: 2022, make: "Chevrolet", model: "Bolt EV", trim: "2LT", mileage: 34000 };
