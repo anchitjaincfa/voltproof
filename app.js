@@ -83,7 +83,7 @@ function setValue(id, v) { if ($(id)) $(id).value = v == null ? "" : String(v); 
 function setText(id, v) { if ($(id)) $(id).textContent = v; }
 function status(id, message, kind) {
   const el = $(id); if (!el) return;
-  el.textContent = message; el.dataset.state = kind || "info";
+  el.textContent = message; el.dataset.state = kind || "info"; el.classList.remove("error", "success"); if (kind === "error" || kind === "success") el.classList.add(kind);
 }
 function renderCases() {
   const box = $("case-list"); if (!box) return;
@@ -134,10 +134,12 @@ function renderComputed() {
     });
   }
   const guidance = priceGuidance(c.comps, numeric(c.vehicle.mileage));
+  const budget = numeric(c.budget); const ask = numeric(c.askingPrice);
+  const budgetNote = budget > 0 && ask > 0 ? " Seller ask is " + formatUSD(Math.abs(ask - budget)) + (ask > budget ? " above" : " within") + " your entered budget before taxes and fees." : "";
   if (guidance.eligible) {
-    setText("price-output", "Buyer-entered comps (" + guidance.count + "): middle " + formatUSD(guidance.median) + "; indicative range " + formatUSD(guidance.low) + "–" + formatUSD(guidance.high) + ". Check trim, condition, location and battery evidence before using this range.");
+    setText("price-output", "Buyer-entered comps (" + guidance.count + "): middle " + formatUSD(guidance.median) + "; indicative range " + formatUSD(guidance.low) + "–" + formatUSD(guidance.high) + ". Check trim, condition, location and battery evidence before using this range." + budgetNote);
   } else {
-    setText("price-output", "Add at least three buyer-entered comparable listings to see an indicative range. No market appraisal or live listing feed is connected.");
+    setText("price-output", "Add at least three buyer-entered comparable listings to see an indicative range. No market appraisal or live listing feed is connected." + budgetNote);
   }
   const ladder = offerLadder(guidance, numeric(c.askingPrice));
   setText("offer-output", ladder.eligible ? "Draft offer ladder from your comps: open " + formatUSD(ladder.open) + " · target " + formatUSD(ladder.target) + " · walk-away " + formatUSD(ladder.walkAway) + ". You decide whether to make any offer; nothing is sent." : "Add three comparable listings and a seller asking price to calculate a draft offer ladder. Nothing is sent.");
@@ -163,7 +165,7 @@ function renderComputed() {
     });
   }
   const done = Object.values(c.closing).filter(Boolean).length;
-  setText("closing-status", done + " of 5 manual closing checks recorded." + ((c.battery.state === "unknown" || c.battery.state === "seller-claimed") ? " Ask for a battery health report before any deposit." : ""));
+  setText("closing-status", done + " of 5 manual closing checks recorded. " + (done === 5 ? "Review every source and fee before deciding." : "Keep gathering evidence before closing.") + ((c.battery.state === "unknown" || c.battery.state === "seller-claimed") ? " Ask for a battery health report before any deposit." : ""));
   const rb = $("recall-results");
   if (rb) {
     rb.replaceChildren();
@@ -205,7 +207,7 @@ async function decodeVin() {
   try {
     const response = await fetch("/api/vin?vin=" + encodeURIComponent(checked.normalized), { signal: controller.signal });
     const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.error || "NHTSA lookup unavailable");
+    if (!response.ok || !data.ok) { const error = new Error(data.error || "NHTSA lookup unavailable"); error.status = response.status; throw error; }
     if (active().id !== selectedId) return;
     const decoded = data.vehicle || {};
     for (const k of ["year", "make", "model", "trim"]) if (decoded[k] != null && String(decoded[k]).trim()) c.vehicle[k] = String(decoded[k]).slice(0, 80);
@@ -216,7 +218,7 @@ async function decodeVin() {
     status("vin-status", "Vehicle decoded from NHTSA. Model-year campaign data is shown below.", "success");
     persist(); populate();
   } catch (e) {
-    status("vin-status", "Decode unavailable. You can enter vehicle details manually and keep working.", "error");
+    status("vin-status", e.status === 422 ? e.message + " You can enter vehicle details manually." : "Decode unavailable. You can enter vehicle details manually and keep working.", "error");
   } finally { clearTimeout(timer); if (button) button.disabled = false; }
 }
 function addComp(event) {
