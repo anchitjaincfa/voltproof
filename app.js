@@ -4,6 +4,7 @@ const STORE_KEY = "voltproof.cases.v1";
 const VERSION = 1;
 const $ = (id) => document.getElementById(id);
 const now = () => new Date().toISOString();
+const numeric = (v) => { const n = Number(String(v == null ? "" : v).replace(/[$,\s]/g, "")); return Number.isFinite(n) && String(v == null ? "" : v).trim() !== "" ? n : null; };
 const uid = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : "vp-" + Date.now() + "-" + Math.random().toString(36).slice(2));
 const blank = () => ({
   id: uid(), title: "New EV case", budget: "", askingPrice: "", vehicle: { vin: "", year: "", make: "", model: "", trim: "", mileage: "" },
@@ -13,6 +14,44 @@ const blank = () => ({
   closing: { title: false, inspection: false, odometer: false, insurance: false, fees: false },
   createdAt: now(), updatedAt: now(), provenance: "user-entered"
 });
+function normalizeCase(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input) || typeof input.title !== "string" || !input.vehicle || typeof input.vehicle !== "object") throw new Error("Invalid case");
+  const d = blank();
+  const v = input.vehicle;
+  return {
+    ...d,
+    id: typeof input.id === "string" && input.id.length < 100 ? input.id : uid(),
+    title: input.title.slice(0, 100),
+    budget: String(input.budget ?? "").slice(0, 30),
+    askingPrice: String(input.askingPrice ?? "").slice(0, 30),
+    vehicle: {
+      vin: String(v.vin ?? "").slice(0, 17), year: String(v.year ?? "").slice(0, 4),
+      make: String(v.make ?? "").slice(0, 80), model: String(v.model ?? "").slice(0, 80),
+      trim: String(v.trim ?? "").slice(0, 80), mileage: String(v.mileage ?? "").slice(0, 20)
+    },
+    vehicleSource: input.vehicleSource === "nhtsa" ? "nhtsa" : input.vehicleSource === "synthetic example" ? "synthetic example" : "user-entered",
+    vehicleFetchedAt: String(input.vehicleFetchedAt ?? "").slice(0, 40),
+    recalls: Array.isArray(input.recalls) ? input.recalls.slice(0, 100).filter(r => r && typeof r === "object").map(r => ({
+      component: String(r.component ?? "").slice(0, 200), summary: String(r.summary ?? "").slice(0, 1000)
+    })) : [],
+    recallStatus: String(input.recallStatus ?? "").slice(0, 300),
+    comps: Array.isArray(input.comps) ? input.comps.slice(0, 1000).map(normalizeComp).filter(Boolean).map(x => ({ ...x, provenance: "user-entered" })) : [],
+    battery: {
+      state: ["unknown", "seller-claimed", "report-attached"].includes(input.battery?.state) ? input.battery.state : "unknown",
+      soh: String(input.battery?.soh ?? "").slice(0, 8), source: String(input.battery?.source ?? "").slice(0, 200),
+      date: String(input.battery?.date ?? "").slice(0, 30), notes: String(input.battery?.notes ?? "").slice(0, 2000)
+    },
+    listingText: String(input.listingText ?? "").slice(0, 10000),
+    evidence: Array.isArray(input.evidence) ? input.evidence.slice(0, 1000).filter(e => e && typeof e === "object" && typeof e.claim === "string" && typeof e.source === "string").map(e => ({
+      id: uid(), claim: e.claim.slice(0, 500), source: e.source.slice(0, 300), date: String(e.date ?? "").slice(0, 30), notes: String(e.notes ?? "").slice(0, 2000), provenance: "user-entered"
+    })) : [],
+    inspectionNotes: String(input.inspectionNotes ?? "").slice(0, 5000),
+    closing: Object.fromEntries(Object.keys(d.closing).map(k => [k, input.closing?.[k] === true])),
+    createdAt: String(input.createdAt ?? now()).slice(0, 40),
+    updatedAt: String(input.updatedAt ?? now()).slice(0, 40),
+    provenance: input.provenance === "synthetic" ? "synthetic" : "user-entered"
+  };
+}
 let store = { version: VERSION, activeId: null, cases: [] };
 let saveFailed = false;
 function load() {
@@ -20,9 +59,14 @@ function load() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && parsed.version === VERSION && Array.isArray(parsed.cases)) store = parsed;
+      if (parsed && parsed.version === VERSION && Array.isArray(parsed.cases) && parsed.cases.length <= 100) {
+        store = { version: VERSION, activeId: parsed.activeId, cases: parsed.cases.map(normalizeCase) };
+      } else throw new Error("Unsupported export");
     }
-  } catch (_) { saveFailed = true; }
+  } catch (_) {
+    saveFailed = true;
+    try { const original = localStorage.getItem(STORE_KEY); if (original) localStorage.setItem(STORE_KEY + ".bak", original); } catch (_) {}
+  }
   if (!store.cases.length) { const c = blank(); store.cases.push(c); store.activeId = c.id; persist(); }
   if (!store.cases.some((c) => c.id === store.activeId)) store.activeId = store.cases[0].id;
 }
@@ -32,7 +76,7 @@ function persist() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); saveFailed = false; }
   catch (_) { saveFailed = true; }
   const notice = $("storage-status");
-  if (notice) notice.textContent = saveFailed ? "Browser storage is unavailable. Export your case now to keep it." : "Cases are saved only in this browser. Export a copy before clearing site data.";
+  if (notice) notice.textContent = saveFailed ? "Browser storage is unavailable. Export your case now to keep it." : "Case data is stored in this browser, unencrypted. Only a VIN you look up is sent to our server and NHTSA. Export before clearing site data.";
 }
 function value(id) { return $(id) ? $(id).value : ""; }
 function setValue(id, v) { if ($(id)) $(id).value = v == null ? "" : String(v); }
@@ -89,13 +133,13 @@ function renderComputed() {
       li.append(label, remove); cl.append(li);
     });
   }
-  const guidance = priceGuidance(c.comps, Number(c.vehicle.mileage) || 0);
+  const guidance = priceGuidance(c.comps, numeric(c.vehicle.mileage));
   if (guidance.eligible) {
     setText("price-output", "Buyer-entered comps (" + guidance.count + "): middle " + formatUSD(guidance.median) + "; indicative range " + formatUSD(guidance.low) + "–" + formatUSD(guidance.high) + ". Check trim, condition, location and battery evidence before using this range.");
   } else {
     setText("price-output", "Add at least three buyer-entered comparable listings to see an indicative range. No market appraisal or live listing feed is connected.");
   }
-  const ladder = offerLadder(guidance, Number(c.askingPrice));
+  const ladder = offerLadder(guidance, numeric(c.askingPrice));
   setText("offer-output", ladder.eligible ? "Draft offer ladder from your comps: open " + formatUSD(ladder.open) + " · target " + formatUSD(ladder.target) + " · walk-away " + formatUSD(ladder.walkAway) + ". You decide whether to make any offer; nothing is sent." : "Add three comparable listings and a seller asking price to calculate a draft offer ladder. Nothing is sent.");
   const flags = scanListing(c.listingText || "");
   const scan = $("scan-results");
@@ -124,19 +168,19 @@ function renderComputed() {
   if (rb) {
     rb.replaceChildren();
     if (c.recallStatus) addLine(rb, c.recallStatus);
-    c.recalls.slice(0, 8).forEach((r) => addLine(rb, (r.component || "Campaign") + ": " + (r.summary || "See NHTSA for details.")));
+    c.recalls.forEach((r) => addLine(rb, (r.component || "Campaign") + ": " + (r.summary || "See NHTSA for details.")));
   }
 }
 function saveFields() {
   const fields = {
-    "case-title": (c, v) => { c.title = v.slice(0, 100); },
+    "case-title": (c, v) => { c.title = v.slice(0, 100); renderCases(); },
     "case-budget": (c, v) => { c.budget = v; },
     "case-ask": (c, v) => { c.askingPrice = v; },
     "case-mileage": (c, v) => { c.vehicle.mileage = v; },
-    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; },
-    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; },
-    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; },
-    "battery-state": (c, v) => { c.battery.state = v === "independently-verified" ? "unknown" : v; },
+    "case-year": (c, v) => { c.vehicle.year = v; c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
+    "case-make": (c, v) => { c.vehicle.make = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
+    "case-model": (c, v) => { c.vehicle.model = v.slice(0, 80); c.vehicleSource = "user-entered"; c.recalls = []; c.recallStatus = ""; },
+    "battery-state": (c, v) => { c.battery.state = ["unknown", "seller-claimed", "report-attached"].includes(v) ? v : "unknown"; },
     "battery-soh": (c, v) => { c.battery.soh = v; },
     "battery-source": (c, v) => { c.battery.source = v.slice(0, 200); },
     "battery-date": (c, v) => { c.battery.date = v; },
@@ -145,6 +189,7 @@ function saveFields() {
     "inspection-notes": (c, v) => { c.inspectionNotes = v.slice(0, 5000); }
   };
   for (const [id, fn] of Object.entries(fields)) bindField(id, fn);
+  bindField("vin-input", (c, v) => { c.vehicle.vin = v.trim().toUpperCase().slice(0, 17); c.recalls = []; c.recallStatus = ""; });
   for (const k of ["title", "inspection", "odometer", "insurance", "fees"]) {
     const el = $("closing-" + k); if (!el) continue;
     el.addEventListener("change", () => { active().closing[k] = el.checked; persist(); renderComputed(); });
@@ -153,14 +198,18 @@ function saveFields() {
 async function decodeVin() {
   const checked = validateVin(value("vin-input"));
   if (!checked.valid) { status("vin-status", checked.error || "Enter a valid 17-character VIN.", "error"); return; }
-  const c = active();
+  const c = active(); const selectedId = c.id;
+  const button = $("vin-decode"); if (button) button.disabled = true;
   status("vin-status", "Looking up NHTSA vehicle data…", "loading");
   const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 9000);
   try {
     const response = await fetch("/api/vin?vin=" + encodeURIComponent(checked.normalized), { signal: controller.signal });
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || "NHTSA lookup unavailable");
-    c.vehicle = { ...c.vehicle, ...data.vehicle, vin: checked.normalized };
+    if (active().id !== selectedId) return;
+    const decoded = data.vehicle || {};
+    for (const k of ["year", "make", "model", "trim"]) if (decoded[k] != null && String(decoded[k]).trim()) c.vehicle[k] = String(decoded[k]).slice(0, 80);
+    c.vehicle.vin = checked.normalized;
     c.vehicleSource = "nhtsa"; c.vehicleFetchedAt = data.source && data.source.fetchedAt || now();
     c.recalls = Array.isArray(data.recalls) ? data.recalls : [];
     c.recallStatus = "Campaigns for " + [c.vehicle.year, c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ") + "; open status for this VIN is not confirmed.";
@@ -168,15 +217,14 @@ async function decodeVin() {
     persist(); populate();
   } catch (e) {
     status("vin-status", "Decode unavailable. You can enter vehicle details manually and keep working.", "error");
-  } finally { clearTimeout(timer); }
+  } finally { clearTimeout(timer); if (button) button.disabled = false; }
 }
 function addComp(event) {
   event.preventDefault();
   const c = active();
   const comp = normalizeComp({ price: value("comp-price"), mileage: value("comp-mileage"), year: value("comp-year"), trim: value("comp-trim") });
   if (!comp) { status("comp-status", "Enter a positive price and nonnegative mileage.", "error"); return; }
-  comp.id = uid(); comp.provenance = "user-entered"; comp.createdAt = now();
-  c.comps.push(comp); persist(); $("comp-form").reset(); status("comp-status", "Comparable added as buyer-entered evidence.", "success"); renderComputed();
+  c.comps.push({ ...comp, id: uid(), provenance: "user-entered", createdAt: now() }); persist(); $("comp-form").reset(); status("comp-status", "Comparable added as buyer-entered evidence.", "success"); renderComputed();
 }
 function addEvidence(event) {
   event.preventDefault();
@@ -202,21 +250,22 @@ async function importCases(event) {
     const parsed = JSON.parse(await file.text());
     if (!validImport(parsed)) throw new Error("Invalid or unsupported case export.");
     const seen = new Set(store.cases.map((c) => c.id));
+    if (store.cases.length + parsed.cases.length > 100) throw new Error("Too many cases");
     const incoming = parsed.cases.map((c) => {
-      const copy = structuredClone(c); if (seen.has(copy.id)) copy.id = uid(); seen.add(copy.id); return copy;
+      const copy = normalizeCase(c); if (seen.has(copy.id)) copy.id = uid(); seen.add(copy.id); return copy;
     });
     store.cases.push(...incoming); store.activeId = incoming[0] ? incoming[0].id : store.activeId;
-    persist(); populate(); status("import-status", incoming.length + " case(s) imported.", "success");
+    persist(); populate(); status("import-status", saveFailed ? "Import loaded in memory, but browser storage failed. Export now." : incoming.length + " case(s) imported.", saveFailed ? "error" : "success");
   } catch (_) { status("import-status", "Import rejected. No cases were added.", "error"); }
   event.target.value = "";
 }
 function printBrief() {
   const c = active(); if (!c) return;
-  const guide = priceGuidance(c.comps, Number(c.vehicle.mileage) || 0);
+  const guide = priceGuidance(c.comps, numeric(c.vehicle.mileage));
   const el = $("print-brief");
   if (el) {
     const lines = [
-      "VOLTProof · EV inspection brief",
+      "VoltProof · pre-inspection checklist",
       c.title,
       [c.vehicle.year, c.vehicle.make, c.vehicle.model].filter(Boolean).join(" ") + (c.vehicle.vin ? " · VIN " + c.vehicle.vin : ""),
       "As of " + new Date().toLocaleString(),
@@ -226,9 +275,9 @@ function printBrief() {
       "Battery: " + c.battery.state + (c.battery.soh ? ", reported SOH " + c.battery.soh + "%" : ""),
       "Battery source: " + (c.battery.source || "not recorded"),
       "Inspection focus: battery report and method, charging behavior, thermal system, tires, brakes, underbody and recall status.",
-      "Model-year recall campaigns: " + c.recalls.length + " (VIN open status not confirmed)",
+      "Model-year recall campaigns: " + (c.recallStatus ? c.recalls.length + " (VIN open status not confirmed)" : "not checked"),
       "Inspection notes: " + (c.inspectionNotes || "none"),
-      "Closing checks: " + Object.entries(c.closing).filter(([,v]) => v).map(([k]) => k).join(", "),
+      "Closing checks: " + (Object.entries(c.closing).filter(([,v]) => v).map(([k]) => k).join(", ") || "none recorded"),
       "Informational tool only. Not an appraisal, dealer verification, legal advice or an inspection."
     ];
     el.textContent = lines.join("\n\n");
